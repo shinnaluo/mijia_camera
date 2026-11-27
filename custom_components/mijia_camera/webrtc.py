@@ -173,6 +173,7 @@ class Go2rtcSignaling:
                                     ),
                                 )
                     elif mtype == "error":
+                        got_answer.set()  # 已收到明确错误，不再等 answer 看门狗
                         _LOGGER.warning(
                             "mijia_camera: go2rtc 信令返回错误: %s", value
                         )
@@ -267,7 +268,7 @@ class Go2rtcSignaling:
             )
             ws = self._sessions.get(session_id)
             if ws is not None and not ws.closed:
-                ws.close()
+                await ws.close()
 
     async def on_candidate(self, session_id: str, candidate_str: str) -> None:
         """把前端 ICE candidate 转发给 go2rtc。"""
@@ -287,4 +288,4 @@ class Go2rtcSignaling:
         """关闭某个 WebRTC 会话的 WS。"""
         ws = self._sessions.pop(session_id, None)
         if ws is not None and not ws.closed:
-            ws.close()
+            self._hass.async_create_task(ws.close())

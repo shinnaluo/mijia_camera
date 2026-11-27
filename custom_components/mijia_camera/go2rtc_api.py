@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, urlparse
 
 import aiohttp
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -88,8 +89,8 @@ async def _ensure_inner(
         return result
 
     base = _api_base(relay_host)
-    # ⚠️ 关键：async_get_clientsession 必须传入 hass，否则会抛 TypeError。
-    session = hass.helpers.aiohttp_client.async_get_clientsession(hass)
+    # HA 2026.11+: hass.helpers 属性已移除，必须从 helpers 模块直接导入。
+    session = async_get_clientsession(hass)
 
     # 1) 拿到已登录的小米账号 userID 列表
     try:
@@ -206,40 +207,21 @@ async def _register_one(
 ) -> bool:
     """把一个 xiaomi:// 源注册为名为 name 的 go2rtc 流。
 
-    主方案：POST /api/streams?src=<url>&name=<name>（走 GetOrPatch，契约明确）。
-    后备方案：PUT /api/streams/<name>  body=源URL（与 WebUI「添加流」一致）。
+    go2rtc 官方 API (openapi.yaml)：创建流是 PUT /api/streams?src=...&name=...。
+    POST /api/streams?src=...&name=... 实际是「stream to camera」（需要 dst），
+    会返回 400；PUT /api/streams/<name> 在 1.9.x 已不存在（404）。
     """
-    # 主方案：POST 查询参数方式，避免请求体格式歧义
     try:
-        async with session.post(
+        async with session.put(
             f"{base}/api/streams",
             params={"src": source_url, "name": name},
             timeout=aiohttp.ClientTimeout(total=15),
         ) as resp:
-            if resp.status in (200, 201):
+            if resp.status in (200, 201, 204):
                 return True
             body = await resp.text()
             _LOGGER.warning(
-                "mijia_camera: 注册流 %s 失败（POST HTTP %s）：%s",
-                name,
-                resp.status,
-                body[:200],
-            )
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("mijia_camera: POST /api/streams 失败：%s", err)
-
-    # 后备：PUT /api/streams/<name> body=源URL
-    try:
-        async with session.put(
-            f"{base}/api/streams/{name}",
-            data=source_url,
-            timeout=aiohttp.ClientTimeout(total=15),
-        ) as resp:
-            if resp.status in (200, 201):
-                return True
-            body = await resp.text()
-            _LOGGER.warning(
-                "mijia_camera: 注册流 %s 失败（PUT HTTP %s）：%s",
+                "mijia_camera: 注册流 %s 失败（PUT /api/streams HTTP %s）：%s",
                 name,
                 resp.status,
                 body[:200],
